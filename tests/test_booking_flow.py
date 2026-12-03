@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -13,15 +13,15 @@ TUESDAY = date(2026, 10, 20)
 TOO_OLD = "Bad Request: query is too old and response timeout expired or query id is invalid"
 
 
-async def _walk_to_confirm(bot, service="chk", time="09:00"):
+async def _walk_to_confirm(bot, service="chk", time="09:00", *, day=TUESDAY):
     await bot.send(bot.click("b:svc"))
     assert callbacks.booking("s", service) in bot.last_buttons()
     await bot.send(bot.click(callbacks.booking("s", service)))
-    assert callbacks.booking("d", service, TUESDAY) in bot.last_buttons()
-    await bot.send(bot.click(callbacks.booking("d", service, TUESDAY)))
-    assert callbacks.booking("t", service, TUESDAY, time) in bot.last_buttons()
-    await bot.send(bot.click(callbacks.booking("t", service, TUESDAY, time)))
-    confirm = callbacks.booking("c", service, TUESDAY, time)
+    assert callbacks.booking("d", service, day) in bot.last_buttons()
+    await bot.send(bot.click(callbacks.booking("d", service, day)))
+    assert callbacks.booking("t", service, day, time) in bot.last_buttons()
+    await bot.send(bot.click(callbacks.booking("t", service, day, time)))
+    confirm = callbacks.booking("c", service, day, time)
     assert confirm in bot.last_buttons()
     return confirm
 
@@ -39,6 +39,32 @@ async def test_full_flow_saves_one_lead_and_tells_the_owner_once(bot, store, den
     assert owner_note.startswith("New booking") and "@olena_client" in owner_note
     text, _ = bot.last_screen()
     assert text.startswith("Done, you're booked")
+
+
+@pytest.mark.parametrize(
+    ("utc_now", "first_day"),
+    [
+        # 22:30 UTC is already Monday in Madrid after clocks move forward.
+        (datetime(2026, 3, 29, 22, 30, tzinfo=UTC), date(2026, 3, 31)),
+        # The same UTC time is still Sunday after clocks move back.
+        (datetime(2026, 10, 25, 22, 30, tzinfo=UTC), date(2026, 10, 26)),
+    ],
+    ids=["spring-forward", "autumn-back"],
+)
+async def test_booking_keeps_madrid_local_date_after_clock_change(
+    make_bot, store, school, utc_now, first_day
+):
+    bot = await make_bot(school, clock=lambda: utc_now)
+    await bot.send(bot.click(callbacks.booking("s", "ind")))
+    day_buttons = [button for button in bot.last_buttons() if button.startswith("b:d:")]
+    assert day_buttons[0] == callbacks.booking("d", "ind", first_day)
+
+    confirm = await _walk_to_confirm(bot, "ind", "18:00", day=first_day)
+    await bot.send(bot.click(confirm))
+
+    [lead] = await store.recent_leads(school.slug)
+    assert (lead.service, lead.slot_date, lead.slot_time) == ("ind", first_day, "18:00")
+    assert len(bot.texts_to(ADMIN_ID)) == 1
 
 
 async def test_a_full_slot_is_not_offered(bot, store, dental):

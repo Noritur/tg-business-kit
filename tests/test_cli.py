@@ -1,7 +1,7 @@
 import json
 
 from kit.__main__ import main
-from tests.conftest import ROOT
+from tests.conftest import ROOT, FakeAnswerer
 
 DENTAL = str(ROOT / "presets" / "dental-clinic.json")
 
@@ -39,6 +39,8 @@ def test_run_needs_a_gemini_key_when_ai_answers_are_on(tmp_path, monkeypatch, ca
 
 
 def test_serve_without_a_webhook_secret_does_not_start(tmp_path, monkeypatch, capsys):
+    # Keep the CLI test offline and independent of the host's HTTP proxy.
+    monkeypatch.setattr("kit.llm.GeminiAnswerer", lambda api_key: FakeAnswerer())
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:TEST-TOKEN")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
